@@ -17,6 +17,7 @@ namespace NFePHP\CTe;
  */
 
 use InvalidArgumentException;
+use NFePHP\Common\Keys;
 use NFePHP\Common\Signer;
 use NFePHP\Common\Strings;
 use NFePHP\Common\UFList;
@@ -25,6 +26,18 @@ use RuntimeException;
 
 class Tools extends ToolsCommon
 {
+    /**
+     * Declaracao de pagamento ao TAC/MEI do evento 211110 (xDecPag), literal do XSD (NT 2026.004).
+     */
+    public const DECLARACAO_PAGAMENTO_CRED_PRES =
+        'Declaro, para fins de apropriacao do credito presumido solicitado, relativo a operacao '
+        . 'registrada no documento fiscal eletronico a que se refere este evento: I – ja ter efetuado o '
+        . 'pagamento integral do valor da prestacao do servico ao transportador, nos termos do art. 126, '
+        . 'paragrafo 5o, II, da Lei Complementar no 214, de 16 de janeiro de 2025; II – estar ciente de que'
+        . ' a prestacao de declaracao falsa sujeita-me as penalidades administrativas e sancoes penais '
+        . 'previstas na legislacao, sem prejuizo do estorno do credito indevidamente apropriado com os '
+        . 'acrescimos legais.';
+
     /**
      * Request authorization to issue CTe in batch with one or more documents
      * @param string $xml string do xml
@@ -171,7 +184,7 @@ class Tools extends ToolsCommon
             . "<tpAmb>$tpAmb</tpAmb>"
             . "<cUF>$cUF</cUF>"
             . "<xServ>STATUS</xServ></consStatServCTe>";
-        $this->isValid($this->urlVersion, $request, 'consStatServCte');
+        $this->isValid($this->urlVersion, $request, 'consStatServCTe');
         $this->lastRequest = $request;
         $parameters = ['cteDadosMsg' => $request];
         $body = "<cteDadosMsg xmlns=\"$this->urlNamespace\">$request</cteDadosMsg>";
@@ -649,7 +662,7 @@ class Tools extends ToolsCommon
         //verifica a validade no webservice da SEFAZ
         $tpAmb = $dom->getElementsByTagName('tpAmb')->item(0)->nodeValue;
         $infCTe = $dom->getElementsByTagName('infCte')->item(0);
-        $chCTe = preg_replace('/[^0-9]/', '', $infCTe->getAttribute("Id"));
+        $chCTe = Keys::extractAccessKey($infCTe->getAttribute("Id"));
         $protocol = $dom->getElementsByTagName('nProt')->item(0)->nodeValue;
         $digval = $dom->getElementsByTagName('DigestValue')->item(0)->nodeValue;
         //consulta o CTe
@@ -691,8 +704,10 @@ class Tools extends ToolsCommon
      * @param string|null $latitude Latitude do ponto da entrega
      * @param string|null $longitude Longitude do ponto da entrega
      * @param int $nSeqEvento No. sequencial do evento
-     * @param string $dhEventoEntrega Data e hora da geração do hash da entrega
+     * @param string $dhEventoEntrega Data e hora da conclusão da entrega
      * @param array $aNFes Chave das NFes entregues
+     * @param string|null $dhHashEntrega Data e hora da geração do hash da entrega
+     *                                   (se omitida, usa $dhEventoEntrega)
      * @return string
      */
     public function sefazCE(
@@ -705,10 +720,16 @@ class Tools extends ToolsCommon
         $longitude,
         $nSeqEvento,
         $dhEventoEntrega,
-        $aNFes = []
+        $aNFes = [],
+        $dhHashEntrega = null
     ) {
         $uf = $this->validKeyByUF($chave);
         $tpEvento = 110180;
+        $xNome = Strings::replaceUnacceptableCharacters($xNome);
+        $nDoc = Strings::replaceUnacceptableCharacters($nDoc);
+        if (empty($dhHashEntrega)) {
+            $dhHashEntrega = $dhEventoEntrega;
+        }
 
         /* relaciona as chaves das NFes */
         $infEntrega = '';
@@ -737,7 +758,7 @@ class Tools extends ToolsCommon
             . $infLatitude
             . $infLongitude
             . "<hashEntrega>$hash</hashEntrega>"
-            . "<dhHashEntrega>$dhEventoEntrega</dhHashEntrega>"
+            . "<dhHashEntrega>$dhHashEntrega</dhHashEntrega>"
             . $infEntrega
             . "</evCECTe>";
         return $this->sefazEvento(
@@ -786,8 +807,10 @@ class Tools extends ToolsCommon
      * @param string|null $latitude Latitude do ponto da entrega
      * @param string|null $longitude Longitude do ponto da entrega
      * @param int $nSeqEvento No. sequencial do evento
-     * @param string $dhTentativaEntrega Data e hora da geração do hash da tentativa de entrega
+     * @param string $dhTentativaEntrega Data e hora da tentativa de entrega
      * @param array $aNFes Chave das NFes entregues
+     * @param string|null $dhHashTentativaEntrega Data e hora da geração do hash da tentativa
+     *                                            (se omitida, usa $dhTentativaEntrega)
      * @return string
      */
     public function sefazIE(
@@ -801,10 +824,14 @@ class Tools extends ToolsCommon
         $longitude,
         $nSeqEvento,
         $dhTentativaEntrega,
-        $aNFes = []
+        $aNFes = [],
+        $dhHashTentativaEntrega = null
     ) {
         $uf = $this->validKeyByUF($chave);
         $tpEvento = 110190;
+        if (empty($dhHashTentativaEntrega)) {
+            $dhHashTentativaEntrega = $dhTentativaEntrega;
+        }
 
         /* relaciona as chaves das NFes */
         $infEntrega = '';
@@ -824,22 +851,33 @@ class Tools extends ToolsCommon
             $infLongitude = "<longitude>$longitude</longitude>";
         }
 
+        $infTentativa = '';
+        if ($nTentativa) {
+            $infTentativa = "<nTentativa>$nTentativa</nTentativa>";
+        }
+
         $infJustMotivo = '';
         if ($xJustMotivo) {
+            $xJustMotivo = Strings::replaceUnacceptableCharacters($xJustMotivo);
             $infJustMotivo = "<xJustMotivo>$xJustMotivo</xJustMotivo>";
+        }
+
+        $infHash = '';
+        if ($hash) {
+            $infHash = "<hashTentativaEntrega>$hash</hashTentativaEntrega>"
+                . "<dhHashTentativaEntrega>$dhHashTentativaEntrega</dhHashTentativaEntrega>";
         }
 
         $tagAdic = "<evIECTe>"
             . "<descEvento>Insucesso na Entrega do CT-e</descEvento>"
             . "<nProt>$nProt</nProt>"
             . "<dhTentativaEntrega>$dhTentativaEntrega</dhTentativaEntrega>"
-            . "<nTentativa>$nTentativa</nTentativa>"
+            . $infTentativa
             . "<tpMotivo>$tpMotivo</tpMotivo>"
             . $infJustMotivo
             . $infLatitude
             . $infLongitude
-            . "<hashTentativaEntrega>$hash</hashTentativaEntrega>"
-            . "<dhHashTentativaEntrega>$dhTentativaEntrega</dhHashTentativaEntrega>"
+            . $infHash
             . $infEntrega
             . "</evIECTe>";
 
@@ -871,6 +909,95 @@ class Tools extends ToolsCommon
             . "</evCancIECTe>";
         return $this->sefazEvento(
             $uf,
+            $chave,
+            $tpEvento,
+            $nSeqEvento,
+            $tagAdic
+        );
+    }
+
+    /**
+     * Requires the linking of payment transactions to an authorized CT-e
+     * NT 2026.001
+     * @param string $chave key of CTe
+     * @param string $nProt protocolo de autorização do CT-e
+     * @param array $pagamentos each item with nPag, idTransacao, tpMeioPgto, CNPJReceb and CNPJBasePSP
+     * @param int $nSeqEvento No. sequencial do evento
+     * @return string
+     */
+    public function sefazVincPgto($chave, $nProt, array $pagamentos = [], $nSeqEvento = 1)
+    {
+        $uf = $this->validKeyByUF($chave);
+        $tpEvento = 110300;
+        $tagAdic = "<evVincPgto>"
+            . "<descEvento>Vinculacao Pagamento</descEvento>"
+            . "<nProt>$nProt</nProt>"
+            . self::serializerVincPgto($pagamentos)
+            . "</evVincPgto>";
+        return $this->sefazEvento(
+            $uf,
+            $chave,
+            $tpEvento,
+            $nSeqEvento,
+            $tagAdic
+        );
+    }
+
+    /**
+     * Requires the cancellation of a payment linking event
+     * NT 2026.001
+     * @param string $chave key of CTe
+     * @param string $nProt protocolo de autorização do CT-e
+     * @param string $nProtVincPgto protocolo do evento de vinculação de pagamento a ser cancelado
+     * @param int $nSeqEvento No. sequencial do evento
+     * @return string
+     */
+    public function sefazCancelaVincPgto($chave, $nProt, $nProtVincPgto, $nSeqEvento = 1)
+    {
+        $uf = $this->validKeyByUF($chave);
+        $tpEvento = 110301;
+        $tagAdic = "<evCancVincPgto>"
+            . "<descEvento>Cancelamento da Vinculacao do Pagamento</descEvento>"
+            . "<nProt>$nProt</nProt>"
+            . "<nProtVincPgto>$nProtVincPgto</nProtVincPgto>"
+            . "</evCancVincPgto>";
+        return $this->sefazEvento(
+            $uf,
+            $chave,
+            $tpEvento,
+            $nSeqEvento,
+            $tagAdic
+        );
+    }
+
+    /**
+     * Evento 211110 - Apropriacao do credito presumido (NT 2026.004), gerado pelo tomador do
+     * servico de CT-e emitido por TAC (tpEmis=3 ou procEmi=4) ou MEI (CRT=4).
+     * Autorizado exclusivamente na SVRS; nSeqEvento maximo 1.
+     * @param string $chave chave do CT-e
+     * @param float $vBCCredPres base de calculo do credito presumido
+     * @param string $cCredPres codigo da tabela cCredPres (2 digitos)
+     * @param array $ibs gIBSCredPres: ['pCredPres' => ..., 'vCredPres' => ...]; vazio se nao houver
+     * @param array $cbs gCBSCredPres: ['pCredPres' => ..., 'vCredPres' => ...]; vazio se nao houver
+     * @param bool $declaraPagamento inclui xDecPag (exigido conforme ind_xDecPag do cCredPres)
+     * @param int $nSeqEvento No. sequencial do evento
+     * @param string $ufEvento UF do ambiente autorizador (SVRS)
+     * @return string
+     */
+    public function sefazApropriaCredPres(
+        $chave,
+        $vBCCredPres,
+        $cCredPres,
+        array $ibs = [],
+        array $cbs = [],
+        $declaraPagamento = false,
+        $nSeqEvento = 1,
+        $ufEvento = 'RS'
+    ) {
+        $tpEvento = 211110;
+        $tagAdic = self::serializerApropriaCredPres($vBCCredPres, $cCredPres, $ibs, $cbs, $declaraPagamento);
+        return $this->sefazEvento(
+            $ufEvento,
             $chave,
             $tpEvento,
             $nSeqEvento,
@@ -921,6 +1048,16 @@ class Tools extends ToolsCommon
                 $std->alias = 'evIECTe';
                 $std->desc = 'Insucesso na Entrega';
                 break;
+            case 110300:
+                //vinculação de pagamento
+                $std->alias = 'evVincPgto';
+                $std->desc = 'Vinculacao Pagamento';
+                break;
+            case 110301:
+                //cancelamento da vinculação de pagamento
+                $std->alias = 'evCancVincPgto';
+                $std->desc = 'Cancelamento da Vinculacao do Pagamento';
+                break;
             case 610110:
                 //Serviço em desacordo
                 $std->alias = 'EvPrestDesacordo';
@@ -932,6 +1069,62 @@ class Tools extends ToolsCommon
                 throw new RuntimeException($msg);
         }
         return $std;
+    }
+
+    /**
+     * Serializes the payment group of the payment linking event
+     * NT 2026.001
+     * @param array $pagamentos
+     * @return string
+     */
+    private static function serializerVincPgto(array $pagamentos)
+    {
+        // Grupo de dados de cada pagamento previsto para o DFe
+        $pgtos = '';
+        foreach ($pagamentos as $pgto) {
+            $pgtos .= "<pgto nPag=\"{$pgto['nPag']}\" idTransacao=\"{$pgto['idTransacao']}\">" .
+                "<tpMeioPgto>{$pgto['tpMeioPgto']}</tpMeioPgto>" .
+                "<CNPJReceb>{$pgto['CNPJReceb']}</CNPJReceb>" .
+                "<CNPJBasePSP>{$pgto['CNPJBasePSP']}</CNPJBasePSP>" .
+                "</pgto>";
+        }
+        return $pgtos;
+    }
+
+    /**
+     * Serializes the detEvento content of the presumed credit appropriation event (211110)
+     * NT 2026.004
+     * @param float $vBCCredPres
+     * @param string $cCredPres
+     * @param array $ibs
+     * @param array $cbs
+     * @param bool $declaraPagamento
+     * @return string
+     */
+    private static function serializerApropriaCredPres(
+        $vBCCredPres,
+        $cCredPres,
+        array $ibs,
+        array $cbs,
+        $declaraPagamento
+    ) {
+        $grupo = function ($tag, array $credPres) {
+            if (empty($credPres)) {
+                return '';
+            }
+            return "<$tag>"
+                . '<pCredPres>' . number_format($credPres['pCredPres'], 4, '.', '') . '</pCredPres>'
+                . '<vCredPres>' . number_format($credPres['vCredPres'], 2, '.', '') . '</vCredPres>'
+                . "</$tag>";
+        };
+        return '<evApropriaCredPres>'
+            . '<descEvento>Apropriacao Credito Presumido</descEvento>'
+            . '<vBCCredPres>' . number_format($vBCCredPres, 2, '.', '') . '</vBCCredPres>'
+            . '<cCredPres>' . str_pad((string) $cCredPres, 2, '0', STR_PAD_LEFT) . '</cCredPres>'
+            . $grupo('gIBSCredPres', $ibs)
+            . $grupo('gCBSCredPres', $cbs)
+            . ($declaraPagamento ? '<xDecPag>' . self::DECLARACAO_PAGAMENTO_CRED_PRES . '</xDecPag>' : '')
+            . '</evApropriaCredPres>';
     }
 
     private static function serializerCCe(array $infCorrecoes)

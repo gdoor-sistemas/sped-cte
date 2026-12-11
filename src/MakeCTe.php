@@ -171,6 +171,16 @@ class MakeCTe
      */
     private $enderEmit = '';
     /**
+     * Inscricao Suframa do emitente (NT 2026.002 §4) - anexado depois do CRT no monta().
+     * @var \DOMElement|null
+     */
+    private $ISUFEmit = null;
+    /**
+     * Tipo de regime de apuracao do IBS/CBS (NT 2026.005) - anexado depois do ISUFEmit no monta().
+     * @var \DOMElement|null
+     */
+    private $tpRegimeIBSCBS = null;
+    /**
      * Informações do Remetente das mercadorias transportadas pelo CT-e
      * @var \DOMNode
      */
@@ -432,6 +442,21 @@ class MakeCTe
      */
     protected $gCompraGov;
     /**
+     * Tipo de antecipacao de pagamento (NT 2026.002 §7) - 1=Pagamento Antecipado; 3=Fornecimento.
+     * @var string|null
+     */
+    protected $tpPagAnt;
+    /**
+     * Grupo de antecipacao de pagamento (NT 2026.002 §7) - acumula chDFePagAnt (1-99).
+     * @var DOMElement|null
+     */
+    protected $gPagAntecipado;
+    /**
+     * Grupo de multa e juros (NT 2026.004 v1.01) - chave do CT-e referenciado.
+     * @var DOMElement|null
+     */
+    protected $gMultaJuros;
+    /**
      * @var DOMElement
      */
     protected $ICMS;
@@ -460,6 +485,11 @@ class MakeCTe
      */
     protected $gEstornoCred;
     /**
+     * NT 2026.005
+     * @var DOMElement|null
+     */
+    protected $gTribSN;
+    /**
      * @var DOMElement
      */
     protected $gTribCompraGov;
@@ -468,13 +498,10 @@ class MakeCTe
      */
     protected $vTotDFe;
     /**
-     * @var DOMElement
+     * NT 2026.002
+     * @var array
      */
-    protected $gIBSCredPres;
-    /**
-     * @var DOMElement
-     */
-    protected $gCBSCredPres;
+    protected $pgtoVinc = [];
 
     public function __construct(string $schema = 'PL_CTe_400')
     {
@@ -549,6 +576,23 @@ class MakeCTe
         if ($this->schema == 'PL_CTe_400_RTC') {
             $this->dom->appChild($this->ide, $this->gCompraGov, 'Falta tag "ide"');
         }
+        // NT 2026.002 §7 - Antecipacao de pagamento (apos gCompraGov, na ordem do XSD).
+        if (!empty($this->tpPagAnt)) {
+            $this->dom->addChild(
+                $this->ide,
+                'tpPagAnt',
+                $this->tpPagAnt,
+                false,
+                '#4 <ide> - Tipo de Antecipacao de Pagamento'
+            );
+        }
+        if (!empty($this->gPagAntecipado)) {
+            $this->dom->appChild($this->ide, $this->gPagAntecipado, 'Falta tag "ide"');
+        }
+        // NT 2026.004 v1.01 - Multa e juros (ultimo grupo do ide, na ordem do XSD).
+        if (!empty($this->gMultaJuros)) {
+            $this->dom->appChild($this->ide, $this->gMultaJuros, 'Falta tag "ide"');
+        }
         $this->dom->appChild($this->infCte, $this->ide, 'Falta tag "infCte"');
         if (!empty($this->compl)) {
             foreach ($this->obsCont as $obsCont) {
@@ -562,6 +606,14 @@ class MakeCTe
         // inclui o Node enderEmit dentro do emit antes da tag CRT
         $node = $this->emit->getElementsByTagName("CRT")->item(0);
         $this->emit->insertBefore($this->enderEmit, $node);
+        // NT 2026.002 §4: ISUFEmit depois do CRT, ultima tag criada no tagemit (ordem do XSD)
+        if (!empty($this->ISUFEmit)) {
+            $this->dom->appChild($this->emit, $this->ISUFEmit, 'Falta tag "emit"');
+        }
+        // NT 2026.005: tpRegimeIBSCBS e a ultima tag do emit
+        if (!empty($this->tpRegimeIBSCBS)) {
+            $this->dom->appChild($this->emit, $this->tpRegimeIBSCBS, 'Falta tag "emit"');
+        }
 
         $this->dom->appChild($this->infCte, $this->emit, 'Falta tag "infCte"');
         if (!empty($this->rem)) {
@@ -603,6 +655,9 @@ class MakeCTe
                 if (isset($this->gTribCompraGov)) {
                     $this->dom->appChild($node, $this->gTribCompraGov, 'Falta tag "gIBSCBS"');
                 }
+                if (isset($this->gTribSN)) {
+                    $this->dom->appChild($this->IBSCBS, $this->gTribSN, 'Falta tag "IBSCBS"');
+                }
                 if (isset($this->gEstornoCred)) {
                     $this->dom->appChild($this->IBSCBS, $this->gEstornoCred, 'Falta tag "IBSCBS"');
                 }
@@ -613,6 +668,13 @@ class MakeCTe
             }
         }
         $this->dom->appChild($this->infCte, $this->imp, 'Falta tag "imp"');
+        if (!empty($this->pgtoVinc)) {
+            $pgtoVinc = $this->dom->createElement('pgtoVinc');
+            foreach ($this->pgtoVinc as $pgto) {
+                $this->dom->appChild($pgtoVinc, $pgto, 'Falta tag "pgtoVinc"');
+            }
+            $this->dom->appChild($this->infCte, $pgtoVinc, 'Falta tag "pgtoVinc"');
+        }
         if ($this->tpCTe == 1 and !empty($this->infCteComp)) { // Caso seja um CTe tipo complemento de valores
             $this->dom->appChild($this->infCte, $this->infCteComp, 'Falta tag "infCteComp"');
         } elseif (in_array($this->tpCTe, [0, 3]) and !empty($this->infCTeNorm)) { // Caso seja um CTe tipo normal
@@ -875,7 +937,7 @@ class MakeCTe
      */
     public function taginfCTe($std)
     {
-        $chave = preg_replace('/[^0-9]/', '', $std->Id);
+        $chave = Keys::extractAccessKey($std->Id);
         $this->infCte = $this->dom->createElement('infCte');
         $this->infCte->setAttribute('Id', 'CTe' . $chave);
         $this->infCte->setAttribute('versao', $std->versao);
@@ -922,11 +984,14 @@ class MakeCTe
             'xDetRetira',
             'indIEToma',
             'dhCont',
-            'xJust'
+            'xJust',
+            'tpPagAnt'
         ];
         $std = $this->equilizeParameters($std, $possible);
         $this->tpAmb = $std->tpAmb;
         $this->tpCTe = $std->tpCTe;
+        // NT 2026.002 §7: guardado aqui e anexado no monta() apos gCompraGov (ordem do XSD).
+        $this->tpPagAnt = $std->tpPagAnt ?? null;
         $identificador = '#4 <ide> - ';
         $this->ide = $this->dom->createElement('ide');
         $this->dom->addChild(
@@ -1841,11 +1906,21 @@ class MakeCTe
             'IEST',
             'xNome',
             'xFant',
-            'CRT'
+            'CRT',
+            'ISUFEmit',
+            'tpRegimeIBSCBS'
         ];
         $std = $this->equilizeParameters($std, $possible);
         $identificador = '#97 <emit> - ';
         $this->emit = $this->dom->createElement('emit');
+        // NT 2026.002 §4: criado aqui e anexado depois do CRT no monta() (ordem do XSD).
+        $this->ISUFEmit = !empty($std->ISUFEmit)
+            ? $this->dom->createElement('ISUFEmit', $std->ISUFEmit)
+            : null;
+        // NT 2026.005: anexado depois do ISUFEmit no monta() (ordem do XSD).
+        $this->tpRegimeIBSCBS = !empty($std->tpRegimeIBSCBS)
+            ? $this->dom->createElement('tpRegimeIBSCBS', $std->tpRegimeIBSCBS)
+            : null;
         if (!empty($std->CNPJ)) {
             $this->dom->addChild(
                 $this->emit,
@@ -2739,6 +2814,7 @@ class MakeCTe
     {
         $possible = [
             'vTPrest',
+            'vTPrestLiq',
             'vRec'
         ];
         $std = $this->equilizeParameters($std, $possible);
@@ -2750,6 +2826,13 @@ class MakeCTe
             $this->conditionalNumberFormatting($std->vTPrest),
             true,
             $identificador . 'Valor Total da Prestação do Serviço'
+        );
+        $this->dom->addChild(
+            $this->vPrest,
+            'vTPrestLiq',
+            $this->conditionalNumberFormatting($std->vTPrestLiq),
+            false,
+            $identificador . 'Valor Líquido total da Prestação SEM tributos'
         );
         $this->dom->addChild(
             $this->vPrest,
@@ -2832,6 +2915,7 @@ class MakeCTe
             'vICMSUFIni',
             'vICMSDeson',
             'cBenef',
+            'vICMSPrevisto',
         ];
         $std = $this->equilizeParameters($std, $possible);
         $identificador = 'N01 <ICMSxx> - ';
@@ -3177,6 +3261,16 @@ class MakeCTe
                         );
                     }
                 }
+                break;
+            case 'PrevistoPagtoAntecip':
+                $icms = $this->dom->createElement("gICMSPrevistoPagtoAntecip");
+                $this->dom->addChild(
+                    $icms,
+                    'vICMSPrevisto',
+                    $this->conditionalNumberFormatting($std->vICMSPrevisto),
+                    true,
+                    "$identificador Valor do ICMS a incidir no momento do fornecimento futuro"
+                );
                 break;
             case 'SN':
                 $icms = $this->dom->createElement("ICMSSN");
@@ -4883,7 +4977,7 @@ class MakeCTe
         $this->dom->addChild(
             $veicNovos,
             'vUnit',
-            $std->vUnit,
+            $this->conditionalNumberFormatting($std->vUnit),
             true,
             $identificador . 'Valor Unitário do Veículo '
         );
@@ -5141,6 +5235,50 @@ class MakeCTe
         return $gc;
     }
 
+    /**
+     * Grupo gPagAntecipado / chDFePagAnt (NT 2026.002 §7). Chamar uma vez por chave
+     * (1-99): acumula cada chDFePagAnt no mesmo grupo, anexado ao ide no monta().
+     * @param stdClass $std
+     * @return DOMElement
+     */
+    public function taggPagAntecipado($std)
+    {
+        $possible = ['chDFePagAnt'];
+        $std = $this->equilizeParameters($std, $possible);
+        if (empty($this->gPagAntecipado)) {
+            $this->gPagAntecipado = $this->dom->createElement("gPagAntecipado");
+        }
+        $this->dom->addChild(
+            $this->gPagAntecipado,
+            "chDFePagAnt",
+            $std->chDFePagAnt,
+            true,
+            "# <gPagAntecipado> - Chave de acesso do CT-e de antecipacao de pagamento"
+        );
+        return $this->gPagAntecipado;
+    }
+
+    /**
+     * Grupo gMultaJuros (NT 2026.004 v1.01): CT-e de multa e juros referente a um CT-e
+     * emitido anteriormente. Anexado ao ide no monta(), depois do gPagAntecipado.
+     * @param stdClass $std
+     * @return DOMElement
+     */
+    public function taggMultaJuros($std)
+    {
+        $possible = ['chCTeRef'];
+        $std = $this->equilizeParameters($std, $possible);
+        $this->gMultaJuros = $this->dom->createElement("gMultaJuros");
+        $this->dom->addChild(
+            $this->gMultaJuros,
+            "chCTeRef",
+            $std->chCTeRef,
+            true,
+            "# <gMultaJuros> - Chave de acesso do CT-e referenciado para cobrar multa e juros"
+        );
+        return $this->gMultaJuros;
+    }
+
     public function tagIBSCBS(stdClass $std): DOMElement
     {
         $possible = [
@@ -5153,6 +5291,7 @@ class MakeCTe
             'gIBSUF_pDif', //opcional Percentual do diferimento 3v2-4
             'gIBSUF_vDif', //opcional Valor do Diferimento 13v2
             'gIBSUF_vDevTrib', //opcional Valor do tributo devolvido 13v2
+            'gIBSUF_pDevTrib', //opcional Percentual de devolucao de tributo (NT 2026.002)
             'gIBSUF_pRedAliq', //opcional Percentual da redução de alíquota 3v2-4
             'gIBSUF_pAliqEfet', //opcional Alíquota Efetiva do IBS de competência das UF que será aplicada a BC 3v2-4
             'gIBSUF_vIBSUF', //OBRIGATÓRIO Valor do IBS de competência da UF 13v2
@@ -5162,6 +5301,7 @@ class MakeCTe
             'gIBSMun_pDif', //opcional Percentual do diferimento 3v2-4
             'gIBSMun_vDif', //opcional Valor do Diferimento 13v2
             'gIBSMun_vDevTrib', //opcional Valor do tributo devolvido 13v2
+            'gIBSMun_pDevTrib', //opcional Percentual de devolucao de tributo (NT 2026.002)
             'gIBSMun_pRedAliq', //opcional Percentual da redução de alíquota 3v2-4
             'gIBSMun_pAliqEfet', //opcional Alíquota Efetiva do IBS de competência do Município
             // que será aplicada a BC 3v2-4
@@ -5174,6 +5314,7 @@ class MakeCTe
             'gCBS_pDif', //opcional Percentual do diferimento 3v2-4
             'gCBS_vDif', //opcional Valor do Diferimento 13v2
             'gCBS_vDevTrib', //opcional Valor do tributo devolvido 13v2
+            'gCBS_pDevTrib', //opcional Percentual de devolucao de tributo (NT 2026.002)
             'gCBS_pRedAliq', //opcional Percentual da redução de alíquota 3v2-4
             'gCBS_pAliqEfet', //opcional Alíquota Efetiva da CBS que será aplicada a Base de Cálculo 3v2-4
             'gCBS_vCBS', //opcional Valor da CBS 13v2
@@ -5249,6 +5390,15 @@ class MakeCTe
             if (!empty($std->gIBSUF_vDevTrib)) {
                 //Grupo de Informações da devolução de tributos IBSUF
                 $gDevTrib = $this->dom->createElement("gDevTrib");
+                if (!empty($std->gIBSUF_pDevTrib)) {
+                    $this->dom->addChild(
+                        $gDevTrib,
+                        "pDevTrib",
+                        $this->conditionalNumberFormatting($std->gIBSUF_pDevTrib, 4),
+                        false,
+                        "$identificador Percentual de devolucao de tributo (pDevTrib)"
+                    );
+                }
                 $this->dom->addChild(
                     $gDevTrib,
                     "vDevTrib",
@@ -5318,6 +5468,15 @@ class MakeCTe
             if (!empty($std->gIBSMun_vDevTrib)) {
                 //Grupo de Informações da devolução de tributos
                 $gDevTrib = $this->dom->createElement("gDevTrib");
+                if (!empty($std->gIBSMun_pDevTrib)) {
+                    $this->dom->addChild(
+                        $gDevTrib,
+                        "pDevTrib",
+                        $this->conditionalNumberFormatting($std->gIBSMun_pDevTrib, 4),
+                        false,
+                        "$identificador Percentual de devolucao de tributo (pDevTrib)"
+                    );
+                }
                 $this->dom->addChild(
                     $gDevTrib,
                     "vDevTrib",
@@ -5394,6 +5553,15 @@ class MakeCTe
             if (!empty($std->gCBS_vDevTrib)) {
                 //Grupo de Informações da devolução de tributos
                 $gDevTrib = $this->dom->createElement("gDevTrib");
+                if (!empty($std->gCBS_pDevTrib)) {
+                    $this->dom->addChild(
+                        $gDevTrib,
+                        "pDevTrib",
+                        $this->conditionalNumberFormatting($std->gCBS_pDevTrib, 4),
+                        false,
+                        "$identificador Percentual de devolucao de tributo (pDevTrib)"
+                    );
+                }
                 $this->dom->addChild(
                     $gDevTrib,
                     "vDevTrib",
@@ -5556,6 +5724,64 @@ class MakeCTe
     }
 
     /**
+     * Grupo gTribSN do IBSCBS (NT 2026.005): IBS e CBS do Simples Nacional. gIBSSN e gCBSSN
+     * entram quando informados; quais sao exigidos depende do CRT e do tpRegimeIBSCBS (NT, item 2.2).
+     * @param stdClass $std
+     * @return DOMElement
+     * @throws DOMException
+     */
+    public function taggTribSN(stdClass $std): DOMElement
+    {
+        $possible = [
+            'pIBSSN',
+            'vIBSSN',
+            'pCBSSN',
+            'vCBSSN',
+        ];
+        $std = $this->equilizeParameters($std, $possible);
+        $identificador = "# <gTribSN> -";
+        $gTribSN = $this->dom->createElement("gTribSN");
+        if (isset($std->pIBSSN) || isset($std->vIBSSN)) {
+            $gIBSSN = $this->dom->createElement("gIBSSN");
+            $this->dom->addChild(
+                $gIBSSN,
+                "pIBSSN",
+                $this->conditionalNumberFormatting($std->pIBSSN, 4),
+                true,
+                "$identificador Aliquota efetiva do IBS para os optantes do Simples (pIBSSN)"
+            );
+            $this->dom->addChild(
+                $gIBSSN,
+                "vIBSSN",
+                $this->conditionalNumberFormatting($std->vIBSSN),
+                true,
+                "$identificador Valor do IBS para os optantes do Simples (vIBSSN)"
+            );
+            $gTribSN->appendChild($gIBSSN);
+        }
+        if (isset($std->pCBSSN) || isset($std->vCBSSN)) {
+            $gCBSSN = $this->dom->createElement("gCBSSN");
+            $this->dom->addChild(
+                $gCBSSN,
+                "pCBSSN",
+                $this->conditionalNumberFormatting($std->pCBSSN, 4),
+                true,
+                "$identificador Aliquota efetiva da CBS para os optantes do Simples (pCBSSN)"
+            );
+            $this->dom->addChild(
+                $gCBSSN,
+                "vCBSSN",
+                $this->conditionalNumberFormatting($std->vCBSSN),
+                true,
+                "$identificador Valor da CBS para os optantes do Simples (vCBSSN)"
+            );
+            $gTribSN->appendChild($gCBSSN);
+        }
+        $this->gTribSN = $gTribSN;
+        return $gTribSN;
+    }
+
+    /**
      * @param stdClass $std
      * @return DOMElement
      * @throws DOMException
@@ -5620,105 +5846,59 @@ class MakeCTe
     }
 
     /**
-     * Grupo de Informações do Crédito Presumido referente ao IBS UB73 pai UB15
-     * $this->aIBSCredPres[$item]/gIBSCredPres
-     * IBSCBS/gIBSCBS/gIBSCredPres
-     * @param stdClass $std
-     * @return DOMElement
-     * @throws DOMException
+     * Tipo dados do pagamento para o sistema de arrecadação
+     * NT 2026.002
+     *
+     * @return \DOMElement
      */
-    public function tagIBSCredPres(stdClass $std): DOMElement
+    public function tagpgtoVinc($std)
     {
         $possible = [
-            'cCredPres',
-            'pCredPres',
-            'vCredPres',
-            'vCredPresCondSus',
+            'tpMeioPgto',
+            'CNPJReceb',
+            'CNPJBasePSP',
+            'nPag',
+            'idTransacao',
         ];
         $std = $this->equilizeParameters($std, $possible);
-        $identificador = "UB73 <gIBSCredPres> -";
-        $gIBSCredPres = $this->dom->createElement("gIBSCredPres");
+        $identificador = '#3 <pgto> - ';
+        $pgto = $this->dom->createElement('pgto');
+        /* nPag e idTransacao sao atributos do elemento pgto (TPagamentoRTC), nao elementos filhos */
+        $nPag = trim((string) $std->nPag);
+        if ($nPag === '') {
+            $this->dom->errors[] = "Preenchimento Obrigatório! [nPag] "
+                . $identificador . 'Número sequencial do pagamento';
+        }
+        $pgto->setAttribute('nPag', $nPag);
+        $idTransacao = trim((string) $std->idTransacao);
+        if ($idTransacao === '') {
+            $this->dom->errors[] = "Preenchimento Obrigatório! [idTransacao] "
+                . $identificador . 'ID específico da transação financeira conforme o meio de pagamento';
+        }
+        $pgto->setAttribute('idTransacao', $idTransacao);
         $this->dom->addChild(
-            $gIBSCredPres,
-            "cCredPres",
-            $std->cCredPres,
+            $pgto,
+            'tpMeioPgto',
+            $std->tpMeioPgto,
             true,
-            "$identificador Código de Classificação do Crédito Presumido (cCredPres)"
+            $identificador . 'Meio de pagamento utilizado'
         );
         $this->dom->addChild(
-            $gIBSCredPres,
-            "pCredPres",
-            $this->conditionalNumberFormatting($std->pCredPres, 4),
+            $pgto,
+            'CNPJReceb',
+            $std->CNPJReceb,
             true,
-            "$identificador Percentual do Crédito Presumido (pCredPres)"
+            $identificador . 'CNPJ do recebedor do pagamento'
         );
         $this->dom->addChild(
-            $gIBSCredPres,
-            "vCredPres",
-            $this->conditionalNumberFormatting($std->vCredPres),
+            $pgto,
+            'CNPJBasePSP',
+            $std->CNPJBasePSP,
             true,
-            "$identificador Valor do Crédito Presumido (vCredPres)"
+            $identificador . 'CNPJ base da instituição financeira'
         );
-        $this->dom->addChild(
-            $gIBSCredPres,
-            "vCredPresCondSus",
-            $this->conditionalNumberFormatting($std->vCredPresCondSus),
-            true,
-            "$identificador Valor do Crédito Presumido em condição suspensiva. (vCredPres)"
-        );
-        $this->gIBSCredPres = $gIBSCredPres;
-        return $gIBSCredPres;
-    }
-
-    /**
-     * Grupo de Informações do Crédito Presumido referente ao CBS UB78 pai UB15
-     * $this->aCBSCredPres[$item]/gCBSCredPres
-     * IBSCBS/gCBSCBS/gCBSCredPres
-     * @param stdClass $std
-     * @return DOMElement
-     * @throws DOMException
-     */
-    public function tagCBSCredPres(stdClass $std): DOMElement
-    {
-        $possible = [
-            'cCredPres',
-            'pCredPres',
-            'vCredPres',
-            'vCredPresCondSus',
-        ];
-        $std = $this->equilizeParameters($std, $possible);
-        $identificador = "UB78 <gCBSCredPres> -";
-        $gCBSCredPres = $this->dom->createElement("gCBSCredPres");
-        $this->dom->addChild(
-            $gCBSCredPres,
-            "cCredPres",
-            $std->cCredPres,
-            true,
-            "$identificador Código de Classificação do Crédito Presumido (cCredPres)"
-        );
-        $this->dom->addChild(
-            $gCBSCredPres,
-            "pCredPres",
-            $this->conditionalNumberFormatting($std->pCredPres, 4),
-            true,
-            "$identificador Percentual do Crédito Presumido (pCredPres)"
-        );
-        $this->dom->addChild(
-            $gCBSCredPres,
-            "vCredPres",
-            $this->conditionalNumberFormatting($std->vCredPres),
-            true,
-            "$identificador Valor do Crédito Presumido (vCredPres)"
-        );
-        $this->dom->addChild(
-            $gCBSCredPres,
-            "vCredPresCondSus",
-            $this->conditionalNumberFormatting($std->vCredPresCondSus),
-            true,
-            "$identificador Valor do Crédito Presumido em condição suspensiva. (vCredPres)"
-        );
-        $this->gCBSCredPres = $gCBSCredPres;
-        return $gCBSCredPres;
+        $this->pgtoVinc[] = $pgto;
+        return $pgto;
     }
 
     protected function checkCTeKey(Dom $dom)
@@ -5734,7 +5914,7 @@ class MakeCTe
         $nNF = $ide->getElementsByTagName('nCT')->item(0)->nodeValue;
         $tpEmis = $ide->getElementsByTagName('tpEmis')->item(0)->nodeValue;
         $cCT = $ide->getElementsByTagName('cCT')->item(0)->nodeValue;
-        $chave = str_replace('CTe', '', $infCTe->getAttribute("Id"));
+        $chave = Keys::extractAccessKey($infCTe->getAttribute("Id"));
 
         $dt = new \DateTime($dhEmi);
 

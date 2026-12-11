@@ -111,6 +111,11 @@ class MakeGTVe
      */
     private $enderEmit = '';
     /**
+     * Inscricao Suframa do emitente (NT 2026.002 §4) - inserido antes do CRT no monta().
+     * @var \DOMElement|null
+     */
+    private $ISUFEmit = null;
+    /**
      * Informações do Remetente das mercadorias transportadas pelo CT-e
      * @var \DOMNode
      */
@@ -249,6 +254,10 @@ class MakeGTVe
             $this->dom->appChild($this->infCte, $this->compl, 'Falta tag "infCte"');
         }
         $this->dom->appChild($this->emit, $this->enderEmit, 'Falta tag "emit"');
+        // NT 2026.002 §4: ISUFEmit entre enderEmit e CRT (ordem do XSD)
+        if (!empty($this->ISUFEmit)) {
+            $this->dom->appChild($this->emit, $this->ISUFEmit);
+        }
         $this->dom->appChild($this->infCte, $this->emit, 'Falta tag "infCte"');
         $this->dom->appChild($this->infCte, $this->rem, 'Falta tag "infCte"');
         $this->dom->appChild($this->infCte, $this->dest, 'Falta tag "infCte"');
@@ -291,7 +300,7 @@ class MakeGTVe
      */
     public function taginfCTe($std)
     {
-        $chave = preg_replace('/[^0-9]/', '', $std->Id);
+        $chave = Keys::extractAccessKey($std->Id);
         $this->infCte = $this->dom->createElement('infCte');
         $this->infCte->setAttribute('Id', 'CTe' . $chave);
         $this->infCte->setAttribute('versao', $std->versao);
@@ -854,11 +863,16 @@ class MakeGTVe
             'IE',
             'IEST',
             'xNome',
-            'xFant'
+            'xFant',
+            'ISUFEmit'
         ];
         $std = $this->equilizeParameters($std, $possible);
         $identificador = '#97 <emit> - ';
         $this->emit = $this->dom->createElement('emit');
+        // NT 2026.002 §4: criado aqui e inserido antes do CRT no monta() (ordem do XSD).
+        $this->ISUFEmit = !empty($std->ISUFEmit)
+            ? $this->dom->createElement('ISUFEmit', $std->ISUFEmit)
+            : null;
         $this->dom->addChild(
             $this->emit,
             'CNPJ',
@@ -1792,7 +1806,7 @@ class MakeGTVe
         $nNF = $ide->getElementsByTagName('nCT')->item(0)->nodeValue;
         $tpEmis = $ide->getElementsByTagName('tpEmis')->item(0)->nodeValue;
         $cCT = $ide->getElementsByTagName('cCT')->item(0)->nodeValue;
-        $chave = str_replace('CTe', '', $infCTe->getAttribute("Id"));
+        $chave = Keys::extractAccessKey($infCTe->getAttribute("Id"));
 
         $dt = new \DateTime($dhEmi);
 
